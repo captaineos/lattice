@@ -357,7 +357,9 @@ static void vb_set(int vb, int src, int down)
     int held = vb_held(vb);
     int turbo_was = g_in.turbo_fire_rate;
     if (vb == VB_FIRE) {
-        int rate = g_port.turbo_fire && held ? g_port.turbo_fire + 2 : 0;
+        /* On is one repeat per six ticks. Local Max matches the earlier two-tick build. */
+        static const uint8_t rates[TURBO_COUNT] = { 0, 2, 3, 4, TURBO_LOCAL_MAX_RATE };
+        int rate = held ? rates[g_port.turbo_fire] : 0;
         if (rate != turbo_was) {
             g_in.turbo_fire_rate = (uint8_t)rate;
             g_in.turbo_phase = rate ? TURBO_TICKS : 0;

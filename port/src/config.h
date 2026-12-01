@@ -6,7 +6,7 @@
 #define HOCUS_CONFIG_H
 
 enum { FR_ORIGINAL, FR_30, FR_60, FR_120, FR_DISPLAY, FR_COUNT };
-enum { TURBO_OFF, TURBO_15X, TURBO_2X, TURBO_25X, TURBO_3X, TURBO_COUNT };
+enum { TURBO_OFF, TURBO_ON, TURBO_15X, TURBO_2X, TURBO_MAX, TURBO_COUNT };
 extern const char *const g_turbo_rate_name[TURBO_COUNT];
 enum { MUS_ADLIB, MUS_SBPRO, MUS_GM, MUS_COUNT };   /* mono FM, stereo FM (the original's Sound Blaster Pro path), General MIDI */
 /* Remappable actions, the same for the keyboard and the controller; two bindings each */

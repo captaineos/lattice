@@ -44,21 +44,25 @@ void frame_controls(int mode)
         if (!jump) { g_in.jump = 0; g_in.latch_jump = 1; }
         if (jump && g_in.latch_jump) { g_in.jump = 1; g_in.latch_jump = 0; }
     }
-    /* Turbo only repeats the Fire input. All requests use the stock mana limit. */
+    /* The local Max preset matches the earlier playtest build's bolt allowance. */
+    int shot_limit = g_lv.mana;
+    if (mode == 0 && g_in.turbo_fire_rate == TURBO_LOCAL_MAX_RATE && shot_limit < 9)
+        shot_limit = 9;
     int repeat_fire = 0;
     if (mode != 2 && g_in.turbo_fire_rate) {
+        /* Keep only one repeat ready while waiting for a bolt slot. */
+        if (g_in.turbo_phase < TURBO_TICKS) g_in.turbo_phase += g_in.turbo_fire_rate;
         repeat_fire = g_in.turbo_phase >= TURBO_TICKS;
-        if (repeat_fire) g_in.turbo_phase -= TURBO_TICKS;
-        g_in.turbo_phase += g_in.turbo_fire_rate;
     }
     if (!g_lv.teleport && (g_in.fire || repeat_fire)) {
         if (mode == 1) g_frame.rec[3] = 1;
         if (!g_lv.potion_timer) g_in.fire = 0;
         g_shots.cursor = 0;
         while (g_shots.cursor < SHOT_SLOTS && g_shots.x[g_shots.cursor] != -99) g_shots.cursor++;
-        if (g_shots.cursor < SHOT_SLOTS && g_shots.count < g_lv.mana) {
+        if (g_shots.cursor < SHOT_SLOTS && g_shots.count < shot_limit) {
             int s = g_shots.cursor;
             g_shots.count++;
+            if (repeat_fire) g_in.turbo_phase -= TURBO_TICKS;
             g_shots.render_bank[s] ^= 1;
             if (g_lv.ce94) { g_lv.ce94--; g_shots.power[s] = 1; } else g_shots.power[s] = 0;
             if (g_frame.up_held) {
