@@ -13,4 +13,6 @@ void   loader_state(state_visit_fn visit);
 size_t state_size(void);
 void   state_save(void *buf);          /* buf of state_size() bytes */
 void   state_restore(const void *buf);
+int    state_checkpoint_pack(void *buf);
+void   state_checkpoint_restore(const void *buf, int jump);
 #endif

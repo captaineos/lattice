@@ -4,7 +4,8 @@
 #define TSF_IMPLEMENTATION
 #include "tsf.h"
 
-#define GM_GAIN_DB 0.8f                    /* overall level against the FM music (set by ear / measured RMS) */
+/* Leave headroom for polyphonic SoundFont peaks and the game effects mixed with them. */
+#define GM_GAIN_DB (-7.0f)
 static tsf *s_tsf;
 static uint8_t s_msg[3]; static int s_len, s_need, s_status;     /* the message being received */
 static uint8_t s_sysex[16]; static int s_sx_len, s_in_sysex;
@@ -73,5 +74,28 @@ void gm_byte(int b)
 }
 void gm_render(int16_t *out, int frames)
 {
-    if (s_tsf) tsf_render_short(s_tsf, out, frames, 1);
+    if (!s_tsf) return;
+    float music[TSF_RENDER_SHORTBUFFERBLOCK];
+    const int capacity = TSF_RENDER_SHORTBUFFERBLOCK / 2;
+    const float knee = 0.85f, headroom = 1.0f - knee;
+    while (frames > 0) {
+        int n = frames < capacity ? frames : capacity;
+        tsf_render_float(s_tsf, music, n, 0);
+        for (int i = 0; i < n * 2; i += 2) {
+            float left = music[i] + out[i] / 32768.0f;
+            float right = music[i + 1] + out[i + 1] / 32768.0f;
+            float peak = fmaxf(fabsf(left), fabsf(right));
+            if (peak > knee) {
+                /* Round off the loudest peaks while keeping the stereo balance. */
+                float over = peak - knee;
+                float gain = (knee + over * headroom / (over + headroom)) / peak;
+                left *= gain;
+                right *= gain;
+            }
+            out[i] = (int16_t)(left * 32767.0f);
+            out[i + 1] = (int16_t)(right * 32767.0f);
+        }
+        out += n * 2;
+        frames -= n;
+    }
 }

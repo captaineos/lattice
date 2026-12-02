@@ -31,6 +31,17 @@ void enemy_reset(void)
     for (int i = 0; i < ENEMY_SLOTS; i++) g_en.type[i] = -1;
 }
 
+void enemy_discard_invalid(void)
+{
+    for (int i = 0; i < ENEMY_SLOTS; i++) {
+        if (g_en.type[i] == -1) continue;
+        int def = g_en.def[i];
+        if (def >= 0 && def < SPR_SLOTS - 4 && g_en.sheet[i] == def + 4 && g_spr.stream[def + 4]) continue;
+        g_en.type[i] = -1;
+        g_en.cell[i] = -1;
+    }
+}
+
 static int16_t abs16(int16_t v) { int16_t s = I16(v >> 15); return I16((v ^ s) - s); }
 
 /* vx = r(2) - r(2); vy = (r(2) - r(2)) << 2; types 2, 3 repeat while both are zero;
@@ -47,6 +58,7 @@ static void random_velocity(int s, int vx_only)
 
 int enemy_spawn(int def, int x, int y, int cell)
 {
+    if (def < 0 || def >= ENEMY_DEFS) return 0;
     int s;
     for (s = 0; s < ENEMY_SLOTS; s++) if (g_en.type[s] == -1) break;
     if (s == ENEMY_SLOTS) return 0;
@@ -92,17 +104,19 @@ int enemy_spawn(int def, int x, int y, int cell)
     return 1;
 }
 
-/* 0BA5:2E9D: try to spawn every pending cell.  Info word 0x7530 = no enemy; otherwise
- * word - 106 is the enemy definition.  A successful spawn frees the pending entry. */
+/* 0BA5:2E9D: spawn pending cells with a valid enemy info word.
+ * Keep valid entries queued if all enemy slots are busy. */
 void enemy_spawn_pending(void)
 {
     for (int i = 0; i < ENEMY_PENDING; i++) {
         int16_t cell = g_pending_cell[i];
         if (cell == -1) continue;
-        int16_t info = g_map_info[cell];
+        int info = cell >= 0 && cell < MAP_COLS * 60 ? g_map_info[cell] : -1;
+        if (info == 0x7530) continue;  /* preserve the original handling of cleared enemy cells */
+        int def = info - ENEMY_INFO_FIRST;
+        if (def < 0 || def >= ENEMY_DEFS) { g_pending_cell[i] = -1; continue; }
         int16_t row = I16(cell / MAP_COLS), col = I16(cell % MAP_COLS);   /* signed idiv, as the original */
-        if (info == 0x7530) continue;
-        if (enemy_spawn(I16(info - 106), I16(col << 2), I16(row << 4), cell)) g_pending_cell[i] = -1;
+        if (enemy_spawn(def, I16(col << 2), I16(row << 4), cell)) g_pending_cell[i] = -1;
     }
 }
 

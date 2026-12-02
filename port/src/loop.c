@@ -1,4 +1,6 @@
 #include "loop.h"
+#include "checkpoint.h"
+#include "frontend.h"
 #include "ui.h"
 #include "loader.h"
 #include "dat.h"
@@ -75,7 +77,15 @@ static int level_run_body(int mode, int pause)
     int frame_no = 0;
     g_frame.local_c = 0;               /* bp-0xC (set once, not by a restart) */
     for (;;) {                         /* 4549: restart point */
-        if (level_setup(mode)) return -1;
+        int loading_checkpoint = mode == 0 && checkpoint_select_level();
+        if (level_setup(mode)) {
+            if (loading_checkpoint) checkpoint_discard_pending();
+            return -1;
+        }
+        if (loading_checkpoint) {
+            checkpoint_apply();
+            pause = 0;
+        }
         if (HK(level_start)) HK(level_start)();
         g_fx.sprite_b = (int16_t)g_spr.hdr[1][13];    /* DS:C296 / C44E are words of the sprite headers (slots 1 and 3, word 13) */
         g_fx.sprite_c = (int16_t)g_spr.hdr[3][13];
@@ -126,6 +136,7 @@ static int level_run_body(int mode, int pause)
                     if (si == 1) { g_lv.death_timer = 0; g_lv.finish_timer = 0; exit_code = 2; }
                     if (si == 2) { ret = -1; exit_code = 1; }
                     if (si == 3) { g_lv.death_timer = 0; g_lv.finish_timer = 0; exit_code = 3; }
+                    if (si == GAME_MENU_LOAD_CHECKPOINT) { exit_code = 4; break; }
                 }
             }
             if (g_in.f2) { if (HK(menu_f2)) HK(menu_f2)(); g_in.f2 = 0; }
@@ -161,6 +172,7 @@ static int level_run_body(int mode, int pause)
                 g_frame.demo_pos++;
             }
         }
+        if (exit_code == 4) continue;
         /* ---- exit sequences 694D..6A4D ---- */
         if (HK(input_off)) HK(input_off)();
         g_exit_clock = timer_clock();

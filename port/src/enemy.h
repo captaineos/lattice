@@ -11,6 +11,8 @@
 #include <stdint.h>
 
 #define ENEMY_SLOTS 8
+#define ENEMY_INFO_FIRST 106
+#define ENEMY_DEFS 10
 typedef struct Enemies {
     int16_t bf64[ENEMY_SLOTS];  /* ? 0 at spawn                                   */
     int16_t hp_max[ENEMY_SLOTS];/* BF74 hit points at spawn                       */
@@ -94,6 +96,7 @@ void enemy_update_boss(void);
 extern int16_t g_enemy_fire_chance;   /* DS:7042 enemies fire with chance 1 / this per frame */
 void enemies_update(void);
 void enemy_reset(void);   /* all slots free (type = -1), as the level start does */
+void enemy_discard_invalid(void);   /* remove invalid active entries from older checkpoints */
 /* 0BA5:04D3 - spawn enemy definition `def` at x (4-px columns), y (pixels) for map cell `cell`.
  * Returns 1, or 0 when all 8 slots are used. */
 int enemy_spawn(int def, int x, int y, int cell);

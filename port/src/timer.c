@@ -66,6 +66,12 @@ void timer_set_clock(uint32_t v)
     base = v;
 }
 
+void timer_resume(uint32_t v)
+{
+    timer_set_clock(v);
+    last = v;
+}
+
 static int steady;
 void timer_set_steady(int on) { steady = on; }
 uint32_t timer_last(void) { return last; }

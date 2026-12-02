@@ -60,3 +60,56 @@ void state_restore(const void *buf)
     const uint8_t *o = buf;
     for (int i = 0; i < s_nreg; i++) { memcpy(s_reg[i].p, o, s_reg[i].n); o += s_reg[i].n; }
 }
+
+/* Disk checkpoints omit addresses that only make sense in the saving process. */
+static void clear_saved_region(uint8_t *buf, const void *region, size_t offset, size_t length)
+{
+    for (int i = 0; i < s_nreg; i++) {
+        if (s_reg[i].p == region) {
+            memset(buf + offset, 0, length);
+            return;
+        }
+        buf += s_reg[i].n;
+    }
+}
+
+#define CLEAR_FIELD(buf, region, type, field) \
+    clear_saved_region(buf, &region, offsetof(type, field), sizeof region.field)
+
+int state_checkpoint_pack(void *buf)
+{
+    state_save(buf);
+    CLEAR_FIELD(buf, g_map, MapState, dyn);
+    CLEAR_FIELD(buf, g_map, MapState, alt);
+    CLEAR_FIELD(buf, g_map, MapState, fg);
+    CLEAR_FIELD(buf, g_map, MapState, bg);
+    CLEAR_FIELD(buf, g_map, MapState, anim);
+    CLEAR_FIELD(buf, g_spr, SpriteState, stream);
+    CLEAR_FIELD(buf, g_mv, MoveState, jump_tab);
+    if (g_mv.jump_tab == g_jump_tab_power) return 2;
+    return g_mv.jump_tab == g_jump_tab_normal;
+}
+
+void state_checkpoint_restore(const void *buf, int jump)
+{
+    MapState loaded_map = g_map;
+    const uint8_t *loaded_streams[SPR_SHEETS];
+    memcpy(loaded_streams, g_spr.stream, sizeof loaded_streams);
+    InputState input = g_in;
+    Joy joystick = g_joy;
+    int16_t music = g_music_on, sound = g_sound_on;
+    state_restore(buf);
+    g_map.dyn = loaded_map.dyn;
+    g_map.alt = loaded_map.alt;
+    g_map.fg = loaded_map.fg;
+    g_map.bg = loaded_map.bg;
+    g_map.anim = loaded_map.anim;
+    memcpy(g_spr.stream, loaded_streams, sizeof loaded_streams);
+    enemy_discard_invalid();
+    g_mv.jump_tab = jump == 2 ? g_jump_tab_power : jump == 1 ? g_jump_tab_normal : NULL;
+    g_music_on = music;
+    g_sound_on = sound;
+    g_in = input;
+    g_joy = joystick;
+    input_reset();
+}

@@ -26,6 +26,7 @@ void     timer_init(timer_now_ns_fn now, timer_idle_fn idle); /* NULL = defaults
 void     timer_reset(void);                  /* clock = 0, last = 0 (loop start) */
 uint32_t timer_clock(void);                  /* DS:7908 equivalent, 140 Hz */
 void     timer_set_clock(uint32_t v);        /* the game writes the clock (0BA5:4D36) */
+void     timer_resume(uint32_t v);           /* checkpoint: clock and pacing baseline */
 void     timer_frame_wait(int speed);        /* 0BA5:4D67 */
 /* Enhanced display smoothing: with `steady` on, a frame wait advances the schedule by exactly one interval
  * (instead of restarting it from the moment the wait noticed the tick), so a present that blocks on vsync

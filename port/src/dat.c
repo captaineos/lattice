@@ -3,14 +3,39 @@
 #include <stdlib.h>
 
 static FILE *s_f;
+static uint32_t s_fingerprint;
+static int s_has_fingerprint;
 
 int dat_open(const char *path)
 {
     if (s_f) fclose(s_f);
+    s_has_fingerprint = 0;
     s_f = fopen(path, "rb");
     return s_f ? 0 : -1;
 }
 void dat_close(void) { if (s_f) fclose(s_f); s_f = NULL; }
+
+int dat_fingerprint(uint32_t *out)
+{
+    if (!s_f) return -1;
+    if (!s_has_fingerprint) {
+        long pos = ftell(s_f);
+        if (pos < 0 || fseek(s_f, 0, SEEK_SET)) return -1;
+        uint8_t chunk[8192];
+        uint32_t hash = 2166136261u;
+        size_t n;
+        while ((n = fread(chunk, 1, sizeof chunk, s_f)) != 0)
+            for (size_t i = 0; i < n; i++) hash = (hash ^ chunk[i]) * 16777619u;
+        int failed = ferror(s_f);
+        clearerr(s_f);
+        if (fseek(s_f, pos, SEEK_SET) || failed) return -1;
+        s_fingerprint = hash;
+        s_has_fingerprint = 1;
+    }
+    *out = s_fingerprint;
+    return 0;
+}
+
 uint32_t dat_size(int entry) { return (entry >= 0 && entry < DAT_ENTRIES) ? g_dat_fat[entry][1] : 0; }
 
 uint32_t dat_read(int entry, void *dest, uint32_t cap)

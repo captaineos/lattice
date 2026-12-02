@@ -43,6 +43,7 @@ typedef struct FrontHooks {
     int  (*pad_button)(void);           /* next controller press: button, trigger or stick direction (config.h codes), -1 = none */
     int  (*key_capture)(void);          /* next key press as an SDL scancode, -1 = none (Keyboard Remap) */
     const char *(*key_name)(int scancode);
+    void (*notice)(const char *text);
     int  (*display_max)(void);
     int  sound_hw;                      /* an audio device is open (music needs one) */
     int  (*gm_available)(void);         /* a SoundFont for General MIDI is next to the program */          /* the largest window multiple (2..8) that fits the current display */
@@ -64,6 +65,7 @@ void frontend_demo(void);
 extern int g_skip_intro;
 /* 06B8:4600  the in-game Esc menu: 0 = back to the action, 1 = abandon level & restart, 2 = quit to the main menu, 3 = loaded a game. */
 int  frontend_game_menu(void);
+enum { GAME_MENU_SAVE_CHECKPOINT = 4, GAME_MENU_LOAD_CHECKPOINT };
 
 /* 06B8:44CC how to play (PCX pages 25, 27, 28, 29), in_game = the F1 variant that saves / restores the screen. */
 void frontend_how_to_play(int in_game);

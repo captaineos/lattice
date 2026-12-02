@@ -26,6 +26,7 @@
 #include "loop.h"
 #include "ui.h"
 #include "frontend.h"
+#include "checkpoint.h"
 #include "stars.h"
 #include "sound.h"
 #include "music.h"
@@ -577,7 +578,25 @@ static void apply_volume(int sfx, int music) { SDL_LockAudioDevice(g_audio); sou
 static void stop_music(void) { SDL_LockAudioDevice(g_audio); music_stop(); SDL_UnlockAudioDevice(g_audio); }
 static void ui_getch(void) { if (s_keys > 0) s_keys--; }
 static void ui_img(int entry, int x, int y) { uint32_t n; uint8_t *p = dat_load(entry, &n); if (p) { video_load_img(p, n, x, y); free(p); } }
-static int quit_menu(void) { int r = frontend_game_menu(); menu_flush(); input_reset(); return r; }
+static int quit_menu(void)
+{
+    checkpoint_capture();
+    int r = frontend_game_menu();
+    if (r == GAME_MENU_SAVE_CHECKPOINT) {
+        const char *error = checkpoint_write();
+        notice(error ? error : "CHECKPOINT SAVED");
+        input_release_all();
+        r = 0;
+    } else if (r == GAME_MENU_LOAD_CHECKPOINT) {
+        const char *error = checkpoint_queue();
+        if (error) { notice(error); r = 0; }
+        else input_release_all();
+    }
+    checkpoint_discard_capture();
+    menu_flush();
+    input_reset();
+    return r;
+}
 static const char *s_script; static int s_pace;
 static void f_help(int a) { (void)a; frontend_overlay_help(); menu_flush(); input_reset(); }
 static void f_save(void) { frontend_overlay_save(); menu_flush(); input_reset(); }
@@ -790,6 +809,7 @@ int main(int argc, char **argv)
 
     if (end_test >= 0) { pal_entry(DAT_PAL_LO, 0); pal_entry(DAT_PAL_HI, 128); g_exit_clock = 140 * 100; ui_end_screen(end_test, 12, 9); SDL_Quit(); return 0; }
     g_front.key = menu_key; g_front.pace = front_pace; g_front.quit = front_quit; g_front.music = play_music; g_front.music_off = stop_music;
+    g_front.notice = notice;
     g_front.pal = pal_entry; g_front.img = ui_img; g_front.flush_keys = menu_flush; g_front.apply_volume = apply_volume; g_front.sfx = play_sfx; g_front.ticks = SDL_GetTicks; g_front.text = text_key; g_front.voc = play_voc;
     g_front.port_apply = front_port_apply; g_front.pad_button = front_pad_button; g_front.key_capture = front_key_capture; g_front.key_name = front_key_name; g_front.display_max = display_max; g_front.sound_hw = g_sound_hw; g_front.gm_available = gm_available;
     if (test_screen) {                                /* --test-screen endN | hs: show one front-end screen (with --keys / --frames / --dump) */

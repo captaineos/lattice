@@ -5,6 +5,7 @@
 #ifndef HOCUS_DAT_H
 #define HOCUS_DAT_H
 #include <stdint.h>
+int dat_fingerprint(uint32_t *out);
 #include <stddef.h>
 
 #define DAT_ENTRIES 652

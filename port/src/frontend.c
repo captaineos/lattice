@@ -1,4 +1,5 @@
 #include "frontend.h"
+#include "checkpoint.h"
 #include "ui.h"
 #include "video.h"
 #include "vga.h"
@@ -74,13 +75,13 @@ static void sparkles_step(void)
 /* ---------------------------------------------------------------- menu data (DS:1A04..1AD4, strings from the EXE) */
 #define MAXITEMS 12
 static const char *k_main[]  = { "Begin a new game", "Restore an old game", "Ordering Information~", "Instructions", "Legends and hints~",
-                                 "Change game options", "High scores", "Exit the game" };
+                                 "Change game options", "High scores", "Exit the game", "Load checkpoint" };
 static const char *k_ep[]    = { "Which game do you want to play?", "Time Tripping", "Shattered Worlds", "Warped and Weary", "Destination Home" };
 static const char *k_level[] = { "Which level do you want to play?", "1) Level #1", "2) Level #2", "3) Level #3", "4) Level #4", "5) Level #5",
                                  "6) Level #6", "7) Level #7", "8) Level #8", "9) Boss Level!" };
 static const char *k_skill[] = { "Choose a skill level", "Easy game - good for beginners", "Moderate - a resonable challenge", "Hard - the ultimate battle!" };
 static const char *k_game[]  = { "How to play Hocus Pocus", "Abandon level & restart", "Save this game", "Restore an old game", "Change game options",
-                                 "Back to the action!", "Quit to Main Menu" };
+                                 "Back to the action!", "Quit to Main Menu", "Save checkpoint", "Load checkpoint" };
 static const char *k_speed[] = { "Select Game Speed", "Slow", "Medium", "Fast" };
 /* the port's option lists, styled like the speed list */
 static const char *k_music[]  = { "Select Music", "Off", "AdLib (mono FM)", "Sound Blaster Pro (stereo FM)", "General MIDI", "General MIDI (no SoundFont)" };
@@ -106,7 +107,7 @@ static void menu_setup(int id)        /* 06B8:0B21 */
 {
     s_cur_id = id;
     switch (id) {
-    case MENU_MAIN:    set_items(k_main, 8, 0, 0); break;
+    case MENU_MAIN:    set_items(k_main, 9, 0, 0); break;
     case MENU_OPTIONS:                /* the original's six, with the port's video options; joystick -> controller remap */
         snprintf(s_opt[0], sizeof s_opt[0], "Sound is now %s", g_sound_on ? "on" : "off");
         snprintf(s_opt[1], sizeof s_opt[1], "Music: %s", !g_music_on ? "Off" : g_port.music == MUS_SBPRO ? "Sound Blaster Pro" : g_port.music == MUS_GM ? "General MIDI" : "AdLib");
@@ -144,7 +145,7 @@ static void menu_setup(int id)        /* 06B8:0B21 */
     case MENU_EPISODE: set_items(k_ep, 5, 1, 1); break;
     case MENU_LEVEL:   set_items(k_level, 10, 1, 1); break;
     case MENU_SKILL:   set_items(k_skill, 4, 1, 1); break;
-    case MENU_GAME:    set_items(k_game, 7, 1, 0); break;
+    case MENU_GAME:    set_items(k_game, 9, 1, 0); break;
     case MENU_SPEED:   set_items(k_speed, 4, 1, 1); break;
     }
 }
@@ -872,6 +873,14 @@ void frontend_run(void)
         case 3: frontend_how_to_play(0); break;
         case 4: frontend_hints(); break;
         case 6: hs_view(); break;
+        case 8: {
+            const char *error = checkpoint_queue();
+            if (error) { if (g_front.notice) g_front.notice(error); break; }
+            if (g_front.music_off) g_front.music_off();
+            play_levels(0, 0, 1);
+            if (g_front.music) g_front.music(MENU_MUSIC, 1);
+            break;
+        }
         default: break;      /* restore: not ported yet */
         }
     }
@@ -894,9 +903,13 @@ int frontend_game_menu(void)          /* 06B8:4600 */
         if (k == 0) { frontend_how_to_play(0); continue; }
         if (k == 2) { frontend_save(); result = 0; break; }
         if (k == 3) { if (frontend_restore()) { result = 3; break; } continue; }
+        if (k == 7) { result = GAME_MENU_SAVE_CHECKPOINT; break; }
+        if (k == 8) { result = GAME_MENU_LOAD_CHECKPOINT; break; }
     }
     memcpy(video_target_palette(), pal, 768);
-    if (result == 0) { video_copy_page(0, 1); video_show_page_now(vis); video_set_draw_page(drw); video_pal_fade_in(1); }
+    if (result == 0 || result == GAME_MENU_SAVE_CHECKPOINT || result == GAME_MENU_LOAD_CHECKPOINT) {
+        video_copy_page(0, 1); video_show_page_now(vis); video_set_draw_page(drw); video_pal_fade_in(1);
+    }
     else video_clear_draw_page();
     return result;
 }
