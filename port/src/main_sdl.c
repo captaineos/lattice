@@ -45,8 +45,7 @@
 
 static SDL_Window *g_win; static SDL_Renderer *g_ren; static SDL_Texture *g_tex;
 static int g_quit, g_dump_at = -1; static const char *g_dump_file; static double s_dump_alpha = -1;
-static uint32_t g_pix[432 * 200];               /* the presented picture, s_pix_w x 200 (320, or 428 wide) */
-static int s_pix_w = 320;
+static uint32_t g_pix[INTERP_MAX_WIDTH * INTERP_MAX_HEIGHT];
 
 /* SDL scancode -> DOS set-1 make code (0 = unmapped).  Extended keys use their plain code, as the game's key table does. */
 static uint8_t dos_scancode(SDL_Scancode s)
@@ -162,7 +161,7 @@ static void apply_port(int save)
 {
     apply_display();
     if (g_audio) apply_music();
-    interp_set_view(g_port.wide, g_port.hud_off); view_changed();
+    interp_set_view(g_port.wide, g_port.hud_off, g_view_zoom_percent[g_port.view_zoom]); view_changed();
     interp_set_enabled(g_port.framerate != FR_ORIGINAL);
     s_fps_cap = config_fps(g_port.framerate);
     if (g_port.framerate != FR_ORIGINAL) s_last_framerate = g_port.framerate;
@@ -203,34 +202,40 @@ static void side_stars(int w)                    /* wide menus: the starfield be
             g_pix[y * w + x] = r | (g << 8) | (b << 16) | 0xFF000000u;
         }
 }
-static int compose(void)                          /* the picture to show into g_pix; returns its width */
+static int compose(int *h)                        /* the picture to show into g_pix; returns its width */
 {
     int w = 320;
-    if (interp_render(g_pix, &w)) return w;
-    int r = interp_compose_vga(g_pix, &w, 1);
+    *h = 200;
+    if (interp_render(g_pix, &w, h)) return w;
+    int r = interp_compose_vga(g_pix, &w, h);
     if (r) { if (r == 2) side_stars(w); return w; }      /* full-screen display: the starfield (if any) at the sides */
     vga_render_rgba(g_pix);
     return 320;
 }
 static void view_changed(void) { g_star_wide_extra = (interp_view_width() - 320) / 2; stars_side_clear(); }
-static int s_tex_w;
-static void set_tex_width(int w)                  /* texture w x 200 shown at w x 240 (200 rows stretched, as on a CRT) */
+static int s_tex_w, s_tex_h, s_logical_w;
+static void set_tex_size(int w, int h)
 {
-    if (w == s_tex_w && g_tex) return;
+    if (w == s_tex_w && h == s_tex_h && g_tex) return;
     if (g_tex) SDL_DestroyTexture(g_tex);
-    g_tex = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, w, 200);
-    SDL_RenderSetLogicalSize(g_ren, w, 240);
-    if (s_tex_w && !(SDL_GetWindowFlags(g_win) & SDL_WINDOW_FULLSCREEN_DESKTOP)) {    /* windowed: keep the height */
+    g_tex = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, w, h);
+    int logical_w = g_port.wide ? interp_view_width() : 320;
+    SDL_RenderSetLogicalSize(g_ren, logical_w, 240);
+    if (s_logical_w && logical_w != s_logical_w &&
+        !(SDL_GetWindowFlags(g_win) & SDL_WINDOW_FULLSCREEN_DESKTOP)) {    /* windowed: keep the height */
         int ww, wh; SDL_GetWindowSize(g_win, &ww, &wh);
-        SDL_SetWindowSize(g_win, wh * w / 240, wh);
+        SDL_SetWindowSize(g_win, wh * logical_w / 240, wh);
     }
     s_tex_w = w;
+    s_tex_h = h;
+    s_logical_w = logical_w;
 }
 static void present(void)
 {
     if (!g_ren) return;
-    int w = s_pix_w = compose();
-    set_tex_width(w);
+    int h, w = compose(&h);
+    set_tex_size(w, h);
+    if (!g_tex) return;
     draw_notice(g_pix, w);
     SDL_UpdateTexture(g_tex, NULL, g_pix, w * 4);
     SDL_RenderClear(g_ren);
@@ -523,11 +528,15 @@ static void vsync(void) { pump(); present(); SDL_Delay(14); }   /* palette fades
 
 /* ---- hooks ---- */
 static int s_frames_left = -1;
-static void dump_frame(void)
+static void dump_composed(int w, int h)
 {
     FILE *f = fopen(g_dump_file, "wb");
-    int w = compose();                            /* what would be shown (the VGA page in the Original setup) */
-    if (f) { fprintf(f, "P6\n%d 200\n255\n", w); for (int i = 0; i < w * 200; i++) { fputc(g_pix[i] & 255, f); fputc((g_pix[i] >> 8) & 255, f); fputc((g_pix[i] >> 16) & 255, f); } fclose(f); }
+    if (f) { fprintf(f, "P6\n%d %d\n255\n", w, h); for (int i = 0; i < w * h; i++) { fputc(g_pix[i] & 255, f); fputc((g_pix[i] >> 8) & 255, f); fputc((g_pix[i] >> 16) & 255, f); } fclose(f); }
+}
+static void dump_frame(void)
+{
+    int h, w = compose(&h);
+    dump_composed(w, h);
 }
 static int g_esc_at = -1, g_fkey;
 static int frame_hook(int n)
@@ -641,11 +650,9 @@ static void dump_pending(void)                   /* --dump-alpha: the smooth pic
 {
     if (!s_dump_pending) return;
     s_dump_pending = 0;
-    int w = 320;
-    if (interp_render_at(g_pix, &w, s_dump_alpha)) {
-        FILE *f = fopen(g_dump_file, "wb");
-        if (f) { fprintf(f, "P6\n%d 200\n255\n", w); for (int i = 0; i < w * 200; i++) { fputc(g_pix[i] & 255, f); fputc((g_pix[i] >> 8) & 255, f); fputc((g_pix[i] >> 16) & 255, f); } fclose(f); }
-    } else dump_frame();
+    int w, h;
+    if (interp_render_at(g_pix, &w, &h, s_dump_alpha)) dump_composed(w, h);
+    else dump_frame();
     g_quit = 1;
 }
 static void tick_shown_main(void)
@@ -679,7 +686,7 @@ static void tick_shown_main(void)
 
 int main(int argc, char **argv)
 {
-    int smooth = 0, runahead = 1, wide = 0, hudoff = 0;
+    int smooth = 0, runahead = 1, wide = 0, hudoff = 0, zoom = -1;
     const char *dat = "HOCUS.DAT"; int episode = 0, level = 0, scale = 0, full = 0, frames = -1, end_test = -1, direct = 0; const char *test_screen = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--dat") && i + 1 < argc) dat = argv[++i];
@@ -695,6 +702,14 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--key-map") && i + 1 < argc) i++;
         else if (!strcmp(argv[i], "--kev") && i + 1 < argc) s_kev_script = argv[++i];
         else if (!strcmp(argv[i], "--wide")) wide = 1;
+        else if (!strcmp(argv[i], "--zoom-out")) zoom = VIEW_ZOOM_50;
+        else if (!strcmp(argv[i], "--zoom") && i + 1 < argc) {
+            const char *p = argv[++i];
+            if (!strcmp(p, "100")) zoom = VIEW_ZOOM_100;
+            else if (!strcmp(p, "75")) zoom = VIEW_ZOOM_75;
+            else if (!strcmp(p, "50")) zoom = VIEW_ZOOM_50;
+            else { fprintf(stderr, "--zoom must be 100, 75 or 50\n"); return 2; }
+        }
         else if (!strcmp(argv[i], "--hud-off")) hudoff = 1;
         else if (!strcmp(argv[i], "--dump-poll") && i + 1 < argc) s_dump_poll = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--runahead") && i + 1 < argc) runahead = atoi(argv[++i]);
@@ -707,7 +722,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--end") && i + 1 < argc) end_test = atoi(argv[++i]);   /* show the end screen once (0 = died, 1 = finished) */
         else if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--dump") && i + 1 < argc) g_dump_file = argv[++i];
-        else { fprintf(stderr, "usage: %s [--dat HOCUS.DAT] [--episode 0..3] [--level 0..8] [--scale N] [--fullscreen] [--smooth] [--runahead 0..2] [--wide] [--hud-off] [--frames N --dump out.ppm]\n", argv[0]); return 2; }
+        else { fprintf(stderr, "usage: %s [--dat HOCUS.DAT] [--episode 0..3] [--level 0..8] [--scale N] [--fullscreen] [--smooth] [--runahead 0..2] [--wide] [--hud-off] [--zoom 100|75|50] [--frames N --dump out.ppm]\n", argv[0]); return 2; }
     }
     if (frames >= 0 && g_dump_file) g_dump_at = frames;
     /* the port's settings: HOCUS.CFG, then the command line on top (not saved unless changed in the menu);
@@ -731,6 +746,7 @@ int main(int argc, char **argv)
     if (g_dump_file || s_script || s_pad_script || s_kev_script || s_check || s_hash_f) { s_cfg_save = 0; config_defaults(); g_port.framerate = FR_ORIGINAL; }
     else config_load(CFG_PATH);
     if (wide) g_port.wide = 1;
+    if (zoom >= 0) g_port.view_zoom = zoom;
     if (hudoff) g_port.hud_off = 1;
     if (scale >= 2 && scale <= 8) g_port.display = scale;     /* --scale / --fullscreen: Display size for this run */
     else if (scale == 1) g_port.display = 2;
@@ -771,8 +787,9 @@ int main(int argc, char **argv)
     g_ren = g_win ? SDL_CreateRenderer(g_win, -1, SDL_RENDERER_PRESENTVSYNC) : NULL;
     if (!g_ren && g_win) g_ren = SDL_CreateRenderer(g_win, -1, 0);
     if (!g_ren) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
-    s_tex_w = 0; set_tex_width(g_port.wide ? 428 : 320);
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
+    interp_set_view(g_port.wide, g_port.hud_off, g_view_zoom_percent[g_port.view_zoom]);
+    set_tex_size(interp_view_width(), 200);
     if (g_port.display) s_last_window = g_port.display;
     apply_display(); SDL_ShowWindow(g_win);
 
@@ -810,6 +827,7 @@ int main(int argc, char **argv)
     if (end_test >= 0) { pal_entry(DAT_PAL_LO, 0); pal_entry(DAT_PAL_HI, 128); g_exit_clock = 140 * 100; ui_end_screen(end_test, 12, 9); SDL_Quit(); return 0; }
     g_front.key = menu_key; g_front.pace = front_pace; g_front.quit = front_quit; g_front.music = play_music; g_front.music_off = stop_music;
     g_front.notice = notice;
+    g_front.game_menu_shown = interp_set_game_menu;
     g_front.pal = pal_entry; g_front.img = ui_img; g_front.flush_keys = menu_flush; g_front.apply_volume = apply_volume; g_front.sfx = play_sfx; g_front.ticks = SDL_GetTicks; g_front.text = text_key; g_front.voc = play_voc;
     g_front.port_apply = front_port_apply; g_front.pad_button = front_pad_button; g_front.key_capture = front_key_capture; g_front.key_name = front_key_name; g_front.display_max = display_max; g_front.sound_hw = g_sound_hw; g_front.gm_available = gm_available;
     if (test_screen) {                                /* --test-screen endN | hs: show one front-end screen (with --keys / --frames / --dump) */

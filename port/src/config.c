@@ -89,6 +89,7 @@ void config_bind_pad(int a, int slot, int code)
 }
 
 int config_fps(int fr) { return fr == FR_30 ? 30 : fr == FR_60 ? 60 : fr == FR_120 ? 120 : 0; }
+const int g_view_zoom_percent[VIEW_ZOOM_COUNT] = { 100, 75, 50 };
 const char *config_framerate_name(int fr)
 {
     static const char *const n[FR_COUNT] = { "Original", "30 fps", "60 fps", "120 fps", "Display" };
@@ -111,6 +112,10 @@ void config_load(const char *path)
         while (*v == ' ') v++;
         if (!strcmp(k, "hud")) g_port.hud_off = !strcmp(v, "off");
         else if (!strcmp(k, "aspect")) g_port.wide = !strcmp(v, "16:9");
+        else if (!strcmp(k, "view_zoom")) {
+            g_port.view_zoom = !strcmp(v, "75") ? VIEW_ZOOM_75 :
+                               !strcmp(v, "50") ? VIEW_ZOOM_50 : VIEW_ZOOM_100;
+        }
         else if (!strcmp(k, "turbo_fire") || !strcmp(k, "pad_turbo_fire")) {
             g_port.turbo_fire = !strcmp(v, "on") ? TURBO_ON : TURBO_OFF;
             if (!strcmp(v, "2.5x") || !strcmp(v, "3x")) g_port.turbo_fire = TURBO_2X;
@@ -147,6 +152,7 @@ void config_save(const char *path)
     fprintf(f, "music=%s\n", g_port.music == MUS_SBPRO ? "sbpro" : g_port.music == MUS_GM ? "gm" : "adlib");
     if (g_port.display) fprintf(f, "display=%dx\n", g_port.display); else fprintf(f, "display=fullscreen\n");
     fprintf(f, "hud=%s\naspect=%s\nframerate=%s\n", g_port.hud_off ? "off" : "classic", g_port.wide ? "16:9" : "4:3", k_fr[g_port.framerate]);
+    fprintf(f, "view_zoom=%d\n", g_view_zoom_percent[g_port.view_zoom]);
     int ordinary_rate = g_port.turbo_fire == TURBO_MAX ? TURBO_2X : g_port.turbo_fire;
     const char *saved_rate = ordinary_rate == TURBO_ON ? "on" :
                              ordinary_rate ? g_turbo_rate_name[ordinary_rate] : "off";

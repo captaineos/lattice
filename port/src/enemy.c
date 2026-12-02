@@ -181,6 +181,10 @@ void enemy_despawn_offscreen(void)
     for (int s = 0; s < ENEMY_SLOTS; s++) {
         if (g_en.type[s] == -1) continue;
         int16_t left = I16((g_cam.cam_x << 1) - 0x32), right = I16((g_cam.cam_x << 1) + 0x78);
+        int16_t view_left = I16((g_cam.cam_x << 1) + g_view_ext.left - 8);
+        int16_t view_right = I16((g_cam.cam_x << 1) + 80 + g_view_ext.right + 8);
+        if (view_left < left) left = view_left;
+        if (view_right > right) right = view_right;
         int16_t top = I16((g_cam.cam_row << 4) - 0x78), bottom = I16((g_cam.cam_row << 4) + 0x1FE);
         int off = g_en.x[s] < left || g_en.x[s] > right || g_en.y[s] < top || g_en.y[s] > bottom;
         if (off && g_en.hp_max[s] < 500) { g_en.type[s] = -1; g_en.cell[s] = -1; }

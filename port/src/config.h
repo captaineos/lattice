@@ -6,6 +6,8 @@
 #define HOCUS_CONFIG_H
 
 enum { FR_ORIGINAL, FR_30, FR_60, FR_120, FR_DISPLAY, FR_COUNT };
+enum { VIEW_ZOOM_100, VIEW_ZOOM_75, VIEW_ZOOM_50, VIEW_ZOOM_COUNT };
+extern const int g_view_zoom_percent[VIEW_ZOOM_COUNT];
 enum { TURBO_OFF, TURBO_ON, TURBO_15X, TURBO_2X, TURBO_MAX, TURBO_COUNT };
 extern const char *const g_turbo_rate_name[TURBO_COUNT];
 enum { MUS_ADLIB, MUS_SBPRO, MUS_GM, MUS_COUNT };   /* mono FM, stereo FM (the original's Sound Blaster Pro path), General MIDI */
@@ -23,6 +25,7 @@ enum { BIND_LEFT, BIND_RIGHT, BIND_UP, BIND_DOWN, BIND_JUMP, BIND_FIRE, BIND_LOO
 typedef struct PortSettings {
     int hud_off;                          /* HUD style: 0 Classic, 1 Off */
     int wide;                             /* aspect ratio: 0 4:3, 1 16:9 */
+    int view_zoom;                        /* VIEW_ZOOM_* */
     int framerate;                        /* FR_* */
     int turbo_fire;                       /* TURBO_* repeat setting for mapped Fire controls */
     int music;                            /* music device while music is on: MUS_* */

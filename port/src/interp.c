@@ -29,12 +29,15 @@ typedef struct {
 #define SNAP_MT 5
 #define SNAP_W (SNAP_ML + 20 + 7)                 /* ... and right / below: wide view (+53 px a side) + blending */
 #define SNAP_H (SNAP_MT + 10 + 5)                 /*     HUD off (+20 px above and below) + blending */
+#define ZOOM_SNAP_W ((INTERP_MAX_WIDTH + 30) / 16 + 6)
+#define ZOOM_SNAP_H ((INTERP_MAX_HEIGHT + 30) / 16 + 6)
 typedef struct {
     int valid, nosmooth, flash;                   /* flash: the play area is one colour (level_flash) */
     uint16_t page;                                /* VRAM offset of the page it was drawn on */
     int cam_x, cam_row, cam_col, col_odd;
     uint32_t tick;                                /* timer_last() of the tick that drew it */
-    int16_t cells[SNAP_W * SNAP_H];
+    int cell_x, cell_y, cell_w, cell_h;
+    int16_t cells[ZOOM_SNAP_W * ZOOM_SNAP_H];
     /* lift platforms: foreground tiles the game moves a whole cell per tick with the player on them.  Their cells
      * above hold what lies behind; the tiles are drawn as moving objects, blended like the player. */
     int nlift;
@@ -56,7 +59,10 @@ static Frame *s_rec = &s_fr[2];                   /* where recording goes (bld, 
 static int s_armed, s_ready, s_on;
 static int s_runahead = 1, s_nahead, s_spec;      /* setting 0..2, ticks available, inside a run-ahead tick */
 static void *s_state;
-static int s_wide, s_hudoff;                      /* Enhanced views: 16:9 width, HUD off (full-height play area) */
+static int s_wide, s_hudoff, s_zoom_percent = 100;
+static int s_game_menu;
+static uint8_t s_last[INTERP_MAX_WIDTH * INTERP_MAX_HEIGHT];
+static int s_last_w, s_last_ph;
 static int s_level_active;                         /* between a level's setup and the end of level_run */
 static int s_check, s_pred_n, s_pred_bad;         /* prediction check (tests) */
 static uint8_t s_pred_img[320 * 200]; static int s_pred_have;
@@ -103,6 +109,8 @@ static int live_cell(int cx, int cy)              /* layer1, else layer2, else -
 #define MAP_PX_H (60 * 16)
 static int view_w(void) { return s_wide ? WIDE_W : 320; }
 static int play_h(void) { return s_hudoff ? 200 : 160; }
+static int zoom_percent(void) { return g_demo_playback ? 100 : s_zoom_percent; }
+static int zoomed(int pixels, int percent) { return (pixels * 100 + percent / 2) / percent; }
 /* how far the view's left (top) edge sits from the original screen's: centred, kept inside the map */
 static int view_shift(int cam, int extra, int map, int size)
 {
@@ -115,8 +123,9 @@ static void set_view_ext(void)
 {
     ViewExt e = { 0, 0, 0, 0 };
     /* demos replay recorded input, so their game must follow the original rules exactly (only the picture is wide) */
-    if ((s_wide || s_hudoff) && !g_demo_playback) {
-        int W = view_w(), PH = play_h();
+    int percent = zoom_percent();
+    if ((s_wide || s_hudoff || percent != 100) && !g_demo_playback) {
+        int W = zoomed(view_w(), percent), PH = zoomed(play_h(), percent);
         int sx = view_shift(g_cam.cam_x * 8, (W - 320) / 2, MAP_PX_W, W);
         int sy = view_shift(g_cam.cam_row * 16, (PH - 160) / 2, MAP_PX_H, PH);
         e.left = (int16_t)(sx < 0 ? -((-sx + 3) / 4) : 0);
@@ -171,6 +180,7 @@ static int s_hud_art_drawn;                        /* the last render_pair drew 
 static void level_start(void)
 {
     s_level_active = 1;
+    s_last_w = 0;
     {                                              /* the panel as set up: page 0 rows 160..199 */
         static uint8_t pg[320 * 200];
         vga_render_indexed_at(0, pg); memcpy(s_hud_ref, pg + 160 * 320, sizeof s_hud_ref); s_hud_ok = 1;
@@ -187,10 +197,23 @@ static void tick_begin(void)
     f->page = video_draw_offset();
     f->nlift = 0;
     set_view_ext();
-    for (int r = 0; r < SNAP_H; r++)
-        for (int c = 0; c < SNAP_W; c++)
+    f->cell_x = f->cam_col - SNAP_ML;
+    f->cell_y = f->cam_row - SNAP_MT;
+    f->cell_w = SNAP_W;
+    f->cell_h = SNAP_H;
+    int percent = zoom_percent();
+    if (percent != 100) {
+        int x = f->cam_col * 16 + f->col_odd * 8, y = f->cam_row * 16;
+        int w = zoomed(view_w(), percent), h = zoomed(play_h(), percent);
+        f->cell_x = (x + view_shift(x, (w - 320) / 2, MAP_PX_W, w)) / 16 - 3;
+        f->cell_y = (y + view_shift(y, (h - 160) / 2, MAP_PX_H, h)) / 16 - 3;
+        f->cell_w = (w + 30) / 16 + 6;
+        f->cell_h = (h + 30) / 16 + 6;
+    }
+    for (int r = 0; r < f->cell_h; r++)
+        for (int c = 0; c < f->cell_w; c++)
         {
-            int cx = f->cam_col - SNAP_ML + c, cy = f->cam_row - SNAP_MT + r;
+            int cx = f->cell_x + c, cy = f->cell_y + r;
             int v = live_cell(cx, cy);
             if (v >= 0 && g_mv.plat_tile_b != -1 && (v == g_mv.plat_tile_a || v == g_mv.plat_tile_b) &&
                 g_map.fg[cy * MAP_WIDTH + cx] == v && f->nlift < 32) {
@@ -199,7 +222,7 @@ static void tick_begin(void)
                 int b = g_map.bg[cy * MAP_WIDTH + cx];
                 v = b != 0xFF ? b : -1;                    /* what the lift covers */
             }
-            f->cells[r * SNAP_W + c] = (int16_t)v;
+            f->cells[r * f->cell_w + c] = (int16_t)v;
         }
     f->tile_bytes = g_spr.page_off < VIDEO_PAGE_STRIDE ? g_spr.page_off : VIDEO_PAGE_STRIDE;
     for (int p = 0; p < 4; p++)
@@ -208,7 +231,7 @@ static void tick_begin(void)
 }
 static void tick_nosmooth(void) { if (s_armed) s_rec->nosmooth = 1; }
 
-static void render_pair(uint8_t *out, int W, int PH, const Frame *A, const Frame *B, double a);
+static void render_pair(uint8_t *out, int W, int H, int PH, int percent, const Frame *A, const Frame *B, double a);
 
 /* Run-ahead: save everything, run the next tick(s) silently with the input held now, recording them into
  * ahead[], restore everything.  level_run's own next tick then repeats the first of them for real; it only
@@ -236,7 +259,7 @@ static void run_ahead(void)
     state_restore(s_state);
     s_rec = bld; s_armed = 0;
     s_pred_have = 0;
-    if (s_check && s_nahead > 0 && !ahead[0]->nosmooth) { render_pair(s_pred_img, 320, 160, ahead[0], ahead[0], 1.0); s_pred_have = 1; }
+    if (s_check && s_nahead > 0 && !ahead[0]->nosmooth) { render_pair(s_pred_img, 320, 200, 160, 100, ahead[0], ahead[0], 1.0); s_pred_have = 1; }
 }
 /* the controls changed during the tick wait: predict again, so the picture reacts before the next tick */
 void interp_input_changed(void) { if (s_ready && s_on && s_runahead > 0 && cur->valid) run_ahead(); }
@@ -248,7 +271,7 @@ static void tick_shown(void)
         vga_render_indexed(cur->img);
         if (s_check && s_pred_have) {             /* does the tick match what was run ahead for it? */
             static uint8_t real[320 * 200];
-            render_pair(real, 320, 160, cur, cur, 1.0); s_pred_n++;
+            render_pair(real, 320, 200, 160, 100, cur, cur, 1.0); s_pred_n++;
             if (memcmp(real, s_pred_img, 320 * 160)) s_pred_bad++;
         }
         s_pred_have = 0;
@@ -281,8 +304,8 @@ static double lerp(double a, double b, double t) { return a + (b - a) * t; }
 
 static int frame_cell(const Frame *f, int cx, int cy)
 {
-    int c = cx - (f->cam_col - SNAP_ML), r = cy - (f->cam_row - SNAP_MT);
-    if (c >= 0 && c < SNAP_W && r >= 0 && r < SNAP_H) return f->cells[r * SNAP_W + c];
+    int c = cx - f->cell_x, r = cy - f->cell_y;
+    if (c >= 0 && c < f->cell_w && r >= 0 && r < f->cell_h) return f->cells[r * f->cell_w + c];
     return live_cell(cx, cy);
 }
 
@@ -357,15 +380,38 @@ static void draw_sprite(uint8_t *out, int W, int PH, const Op *op, int dxp, int 
     }
 }
 
-/* One picture: B (blended from A by a) into out, W x 200 (stride W): the play area is W x PH, below it the
+/* One picture: B (blended from A by a) into out. The play area is W x PH, below it the
  * status panel of B's page, centred (the sides are left 0 and blacked out by the caller). */
-static void render_pair(uint8_t *out, int W, int PH, const Frame *A, const Frame *B, double a)
+static void paint_ui_pixel(uint8_t *out, int stride, int ox, int oy, int width, int height, int source_h, int x, int y, uint8_t color)
+{
+    int x0 = ox + x * width / 320, x1 = ox + (x + 1) * width / 320;
+    int y0 = oy + y * height / source_h, y1 = oy + (y + 1) * height / source_h;
+    for (int dest = y0; dest < y1; dest++)
+        memset(out + dest * stride + x0, color, (size_t)(x1 - x0));
+}
+
+static void render_pair(uint8_t *out, int W, int H, int PH, int percent, const Frame *A, const Frame *B, double a)
 {
     const uint8_t *img = B->img;
     int ox = (W - 320) / 2;
-    memset(out, 0, (size_t)W * 200);
-    s_hud_art_drawn = PH < 200 && hud_art(out, W, PH, img);
-    if (!s_hud_art_drawn) for (int y = PH; y < 200; y++) memcpy(out + y * W + ox, img + (y - PH + 160) * 320, 320);
+    memset(out, 0, (size_t)W * H);
+    s_hud_art_drawn = 0;
+    if (PH < H) {
+        if (percent != 100) {
+            uint8_t hud[WIDE_W * 40];
+            int width = view_w();
+            if (!hud_art(hud, width, 0, img)) {
+                memset(hud, 0, sizeof hud);
+                for (int y = 0; y < 40; y++) memcpy(hud + y * width + (width - 320) / 2, img + (y + 160) * 320, 320);
+            }
+            for (int y = PH; y < H; y++)
+                for (int x = 0; x < W; x++) out[y * W + x] = hud[((y - PH) * 40 / (H - PH)) * width + x * width / W];
+        } else {
+            s_hud_art_drawn = hud_art(out, W, PH, img);
+            if (!s_hud_art_drawn)
+                for (int y = PH; y < 200; y++) memcpy(out + y * W + ox, img + (y - PH + 160) * 320, 320);
+        }
+    }
 
     const Frame *p = A;
     int use_prev = p->valid && !p->nosmooth
@@ -430,10 +476,11 @@ static void render_pair(uint8_t *out, int W, int PH, const Frame *A, const Frame
     for (int i = 0; i < B->n; i++) {
         const Op *o = &B->ops[i];
         if (o->kind == OP_RECT) {                 /* screen-fixed (boss bar): as drawn, kept at the play area's foot */
+            int ui_w = zoomed(320, percent), ui_h = zoomed(160, percent);
             for (int y = o->y; y <= o->anim; y++)
                 for (int x = o->x; x <= o->wrap; x++) {
-                    int X = x + ox, Y = y + PH - 160;
-                    if (x >= 0 && x < 320 && y >= 0 && y < 160 && X < W && Y < PH) out[Y * W + X] = img[y * 320 + x];
+                    if (x < 0 || x >= 320 || y < 0 || y >= 160) continue;
+                    paint_ui_pixel(out, W, (W - ui_w) / 2, PH - ui_h, ui_w, ui_h, 160, x, y, img[y * 320 + x]);
                 }
             continue;
         }
@@ -467,9 +514,7 @@ static void pick_pair(const Frame **A, const Frame **B)
     else { *A = prev; *B = cur; }
 }
 
-#define OUT_MAXW WIDE_W
-static uint8_t s_idx[OUT_MAXW * 200];
-static uint8_t s_last[OUT_MAXW * 200]; static int s_last_w, s_last_ph;    /* last level picture (for the sides) */
+static uint8_t s_idx[INTERP_MAX_WIDTH * INTERP_MAX_HEIGHT];
 
 static void to_rgba(const uint8_t *idx, int W, int PH, int black_sides_from, uint32_t *rgba)
 {
@@ -482,28 +527,31 @@ static void to_rgba(const uint8_t *idx, int W, int PH, int black_sides_from, uin
     (void)PH;
 }
 
-int interp_render_at(uint32_t *rgba, int *w, double a)
+int interp_render_at(uint32_t *rgba, int *w, int *h, double a)
 {
     if (!s_ready || !cur->valid) return 0;
-    if (!s_on && !s_wide && !s_hudoff) return 0;                  /* Original: the VGA page itself */
+    int percent = zoom_percent();
+    if (!s_on && !s_wide && !s_hudoff && percent == 100) return 0;
     const Frame *A, *B; pick_pair(&A, &B);
     if (!s_on) { A = cur; B = cur; a = 1; }
     if (!B->valid || B->nosmooth) return 0;
-    int W = view_w(), PH = play_h();
-    render_pair(s_idx, W, PH, A, B, a);
-    memcpy(s_last, s_idx, (size_t)W * 200); s_last_w = W; s_last_ph = PH;
-    to_rgba(s_idx, W, PH, s_hud_art_drawn ? 200 : PH, rgba);
+    int W = zoomed(view_w(), percent), H = zoomed(200, percent), PH = zoomed(play_h(), percent);
+    render_pair(s_idx, W, H, PH, percent, A, B, a);
+    memcpy(s_last, s_idx, (size_t)W * H); s_last_w = W; s_last_ph = PH;
+    if (percent != 100) vga_indexed_to_rgba_n(s_idx, W * H, rgba);
+    else to_rgba(s_idx, W, PH, s_hud_art_drawn ? 200 : PH, rgba);
     *w = W;
+    *h = H;
     return 1;
 }
 int interp_render_latest(uint8_t out[320 * 200])
 {
     if (!s_ready || !cur->valid || cur->nosmooth) return 0;
-    render_pair(out, 320, 160, cur, cur, 1.0);
+    render_pair(out, 320, 200, 160, 100, cur, cur, 1.0);
     return 1;
 }
 
-int interp_render(uint32_t *rgba, int *w)
+int interp_render(uint32_t *rgba, int *w, int *h)
 {
     if (!s_ready) return 0;
     double a = 1;
@@ -511,7 +559,7 @@ int interp_render(uint32_t *rgba, int *w)
         int interval = g_speed_interval[(g_game_speed >= 0 && g_game_speed <= 2) ? g_game_speed : 0];
         a = (timer_clock_frac() - (double)cur->tick) / interval;
     }
-    return interp_render_at(rgba, w, a);
+    return interp_render_at(rgba, w, h, a);
 }
 
 /* The VGA page in an Enhanced view.  During a level, overlays (hint boxes, messages, the start-of-level picture,
@@ -521,37 +569,43 @@ int interp_render(uint32_t *rgba, int *w)
  * up (the start-of-level picture; hot keys after the tick).  More than 60 % changed counts as a full-screen display
  * (menus, help, save screens): the page centred with black sides, as outside levels.  Returns 2 for that case,
  * 1 for an overlay, 0 when the VGA page should be shown as is (classic view). */
-int interp_compose_vga(uint32_t *rgba, int *w, int keep_sides)
+int interp_compose_vga(uint32_t *rgba, int *w, int *h)
 {
-    int W = view_w(), PH = play_h();
+    int percent = zoom_percent();
+    int W = zoomed(view_w(), percent), H = zoomed(200, percent), PH = zoomed(play_h(), percent);
     if (W == 320 && PH == 160) return 0;
-    int ox = (W - 320) / 2;
     static uint8_t vga[320 * 200], ref[320 * 200];
     vga_render_indexed(vga);
     uint16_t shown = vga_get_start();
     Frame *F = NULL; int fresh = 0;
     if (s_armed && s_rec == bld && bld->valid && bld->page == shown) { F = bld; fresh = 1; }
     else if (cur->valid && cur->page == shown && s_last_w == W && s_last_ph == PH) F = cur;
-    if (keep_sides && s_level_active && F) {
-        if (fresh) { memcpy(bld->img, vga, sizeof vga); render_pair(ref, 320, 160, bld, bld, 1.0); }
+    if (!s_game_menu && s_level_active && F) {
+        if (fresh) { memcpy(bld->img, vga, sizeof vga); render_pair(ref, 320, 200, 160, 100, bld, bld, 1.0); }
         else memcpy(ref, cur->img, sizeof ref);
         int changed = 0;
         for (int i = 0; i < 320 * 200; i++) changed += vga[i] != ref[i];
         if (changed < 320 * 200 * 6 / 10) {
-            int oy = (PH - 160) / 2;
-            if (fresh) render_pair(s_idx, W, PH, bld, bld, 1.0);
-            else memcpy(s_idx, s_last, (size_t)W * 200);
+            int ui_w = zoomed(320, percent), ui_h = zoomed(160, percent);
+            int ox = (W - ui_w) / 2, oy = (PH - ui_h) / 2;
+            if (fresh) render_pair(s_idx, W, H, PH, percent, bld, bld, 1.0);
+            else memcpy(s_idx, s_last, (size_t)W * H);
             for (int y = 0; y < 200; y++)
                 for (int x = 0; x < 320; x++)
                     if (vga[y * 320 + x] != ref[y * 320 + x]) {
-                        int Y = y < 160 ? y + oy : y;      /* play area: centred like the view; status panel rows stay */
-                        s_idx[Y * W + x + ox] = vga[y * 320 + x];
+                        uint8_t color = vga[y * 320 + x];
+                        if (y < 160) paint_ui_pixel(s_idx, W, ox, oy, ui_w, ui_h, 160, x, y, color);
+                        else paint_ui_pixel(s_idx, W, ox, ui_h, ui_w, H - ui_h, 40, x, y - 160, color);
                     }
-            to_rgba(s_idx, W, PH, s_hud_art_drawn ? 200 : PH, rgba);
+            if (percent != 100) vga_indexed_to_rgba_n(s_idx, W * H, rgba);
+            else to_rgba(s_idx, W, PH, s_hud_art_drawn ? 200 : PH, rgba);
             *w = W;
+            *h = H;
             return 1;
         }
     }
+    W = view_w();
+    int ox = (W - 320) / 2;
     if (W == 320) return 0;
     if (W == WIDE_W && s_title_ok) {               /* the title screen: the 16:9 artwork, the game's overlays on top */
         int same = 0;
@@ -578,7 +632,14 @@ int interp_compose_vga(uint32_t *rgba, int *w, int keep_sides)
     return 2;
 }
 
-void interp_set_view(int wide, int hud_off) { s_wide = wide != 0; s_hudoff = hud_off != 0; s_last_w = 0; set_view_ext(); }
+void interp_set_view(int wide, int hud_off, int zoom)
+{
+    s_wide = wide != 0; s_hudoff = hud_off != 0;
+    s_zoom_percent = zoom == 50 || zoom == 75 ? zoom : 100;
+    s_last_w = 0;
+    set_view_ext();
+}
 int interp_wide(void) { return s_wide; }
+void interp_set_game_menu(int shown) { s_game_menu = shown; }
 int interp_hud_off(void) { return s_hudoff; }
 int interp_view_width(void) { return view_w(); }

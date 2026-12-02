@@ -87,6 +87,7 @@ static const char *k_speed[] = { "Select Game Speed", "Slow", "Medium", "Fast" }
 static const char *k_music[]  = { "Select Music", "Off", "AdLib (mono FM)", "Sound Blaster Pro (stereo FM)", "General MIDI", "General MIDI (no SoundFont)" };
 static const char *k_hud[]    = { "Select HUD Style", "Classic", "Off" };
 static const char *k_aspect[] = { "Select Aspect Ratio", "Classic (4:3)", "Widescreen (16:9)" };
+static const char *k_zoom[]   = { "Select View Zoom", "100% - Original", "75% - Zoom Out", "50% - Zoom Out" };
 static const char *k_frate[]  = { "Select Framerate", "Original", "30 fps", "60 fps", "120 fps", "Display rate" };
 static const char k_hint[] = "Use UP/DOWN/LETTER to move - ENTER to select";
 
@@ -119,7 +120,8 @@ static void menu_setup(int id)        /* 06B8:0B21 */
         snprintf(s_opt[6], sizeof s_opt[6], "Framerate: %s~", config_framerate_name(g_port.framerate));
         strcpy(s_opt[7], "Game playing speed"); strcpy(s_opt[8], "Keyboard remap"); strcpy(s_opt[9], "Controller remap");
         snprintf(s_opt[10], sizeof s_opt[10], "Turbo fire: %s", g_turbo_rate_name[g_port.turbo_fire]);
-        { static const char *it[11]; for (int i = 0; i < 11; i++) it[i] = s_opt[i]; set_items(it, 11, 1, 0); } break;
+        snprintf(s_opt[11], sizeof s_opt[11], "View zoom: %d%%", g_view_zoom_percent[g_port.view_zoom]);
+        { static const char *it[MAXITEMS]; for (int i = 0; i < MAXITEMS; i++) it[i] = s_opt[i]; set_items(it, MAXITEMS, 1, 0); } break;
     case MENU_DISPLAY: {              /* window multiples that fit the display, then fullscreen */
         static char l[8][20]; static const char *it[10];
         int mx = g_front.display_max ? g_front.display_max() : 4, n = 0;
@@ -135,6 +137,7 @@ static void menu_setup(int id)        /* 06B8:0B21 */
         set_items(it, 5, 1, 1); break;
     }
     case MENU_ASPECT:    set_items(k_aspect, 3, 1, 1); break;
+    case MENU_ZOOM:      set_items(k_zoom, VIEW_ZOOM_COUNT + 1, 1, 1); break;
     case MENU_FRAMERATE: set_items(k_frate, 6, 1, 1); break;
     case MENU_TURBO: {
         const char *items[TURBO_COUNT + 1] = { "Turbo fire rate" };
@@ -757,6 +760,7 @@ static void options_loop(void)
         case 10:
             if ((c = choose(MENU_TURBO, g_port.turbo_fire)) >= 0) { g_port.turbo_fire = c; port_apply(); }
             break;
+        case 11: if ((c = choose(MENU_ZOOM, g_port.view_zoom)) >= 0) { g_port.view_zoom = c; port_apply(); } break;
         default: settings_save(); return;
         }
         if (g_front.quit && g_front.quit()) return;
@@ -891,6 +895,7 @@ int frontend_game_menu(void)          /* 06B8:4600 */
     int vis = video_visible_page(), drw = video_draw_page();
     uint8_t pal[768]; memcpy(pal, video_target_palette(), 768);
     menu_fade_out();
+    if (g_front.game_menu_shown) g_front.game_menu_shown(1);
     video_pal_set_black();
     load_menu_palette();
     int result = 0;
@@ -907,6 +912,7 @@ int frontend_game_menu(void)          /* 06B8:4600 */
         if (k == 8) { result = GAME_MENU_LOAD_CHECKPOINT; break; }
     }
     memcpy(video_target_palette(), pal, 768);
+    if (g_front.game_menu_shown) g_front.game_menu_shown(0);
     if (result == 0 || result == GAME_MENU_SAVE_CHECKPOINT || result == GAME_MENU_LOAD_CHECKPOINT) {
         video_copy_page(0, 1); video_show_page_now(vis); video_set_draw_page(drw); video_pal_fade_in(1);
     }
