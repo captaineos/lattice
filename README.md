@@ -1,4 +1,6 @@
-**AI Disclosure: This entire project was created by Anthrophic's Claude AI. A human told it what to make and tested the results, but that's all he did.**
+**AI Disclosure: This entire project was created by Anthrophic's Claude AI
+
+The added features to this fork are:
 
 # Lattice is an enhanced PC port of Apogee's “Hocus Pocus”, built on top of a full decompilation of the game. #
 
